@@ -18,7 +18,7 @@ The current first pass converts:
 
 - Page dimensions and orientation into millimetres.
 - Map frames, map names, camera scale and camera centre (Web Mercator and geographic coordinates).
-- Axis-aligned polygon graphics into native rectangles.
+- Simple axis-aligned four-corner polygon graphics into native rectangles. Rotated/non-rectangular polygons and polygons with holes are omitted with an explicit warning rather than silently distorted into bounding boxes.
 - Point and paragraph text into editable text elements, including font family, size, colour, weight, alignment and wrapping.
 - Legends and scale lines into native RustGIS legend and scale-bar elements.
 
@@ -36,4 +36,4 @@ The supplied MXD is an ArcMap 10.8 compound document. It cannot be read by the P
 
 ## Current status
 
-The PAGX converter's first pass is implemented; fixture-based placement and fidelity validation is in progress. APRX and MXD bridge orchestration, picture extraction, advanced graphics, and broader format coverage remain under development. No source format is declared fully supported until its converter and tests are complete.
+The PAGX converter's first pass is implemented. Automated tests now exercise the end-to-end CIM-to-RustGIS conversion path and reject lossy polygon substitutions. The supplied 11 × 8.5 inch PAGX has been inspected, but it still needs a real RustGIS Windows import/render check for visual fidelity. APRX and MXD bridge orchestration, picture extraction, advanced graphics, and broader format coverage remain under development. No source format is declared fully supported until its converter and tests are complete.
