@@ -291,8 +291,8 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
                     warnings.push(format!("Picture '{name}' could not be embedded from '{source}'. Only embedded PNG/JPEG picture data is supported in this build; the picture was omitted."));
                     continue;
                 };
-                let Some(bounds) = rings_bounds(obj(graphic, "shape")) else {
-                    warnings.push(format!("Picture '{name}' has no usable rectangular frame geometry and was omitted."));
+                let Some(bounds) = rectangular_ring_bounds(obj(graphic, "shape")) else {
+                    warnings.push(format!("Picture '{name}' has no simple axis-aligned rectangular frame geometry and was omitted."));
                     continue;
                 };
                 let bbox = page_box(bounds, page_height, factor);
