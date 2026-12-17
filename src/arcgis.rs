@@ -343,6 +343,79 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn pagx_pipeline_writes_native_editable_elements() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-fixture-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-fixture-{}.rgislayout", std::process::id()));
+        let document = json!({
+            "type": "CIMLayoutDocument",
+            "layoutDefinition": {
+                "name": "Fixture",
+                "page": {"width": 11.0, "height": 8.5, "units": {"uwkid": 109008}},
+                "elements": [
+                    {
+                        "type": "CIMMapFrame", "name": "Map Frame", "visible": true,
+                        "uRI": "CIMPATH=map1/map1.xml",
+                        "frame": {"rings": [[[0,0],[11,0],[11,8.5],[0,8.5],[0,0]]]},
+                        "view": {"camera": {"x": -117.5, "y": 43.6, "scale": 100000.0}}
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "Border", "visible": true,
+                        "graphic": {
+                            "type": "CIMPolygonGraphic",
+                            "polygon": {"rings": [[[0,0],[11,0],[11,0.5],[0,0.5],[0,0]]]},
+                            "symbol": {"symbol": {"symbolLayers": [
+                                {"type": "CIMSolidFill", "color": {"values": [178,178,178,100]}},
+                                {"type": "CIMSolidStroke", "width": 0.5, "color": {"values": [0,0,0,100]}}
+                            ]}}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "Title", "visible": true,
+                        "graphic": {
+                            "type": "CIMTextGraphic", "text": "Map Title",
+                            "shape": {"x": 0.25, "y": 0.25},
+                            "symbol": {"symbol": {
+                                "type": "CIMTextSymbol", "height": 18.0, "fontFamilyName": "Arial",
+                                "fontStyleName": "Bold", "horizontalAlignment": "Left",
+                                "symbol": {"symbolLayers": [{"type": "CIMSolidFill", "color": {"values": [0,0,0,100]}}]}
+                            }}
+                        }
+                    },
+                    {
+                        "type": "CIMLegend", "name": "Legend", "visible": true,
+                        "frame": {"rings": [[[8,1],[8,3],[10,3],[10,1],[8,1]]]},
+                        "mapFrame": "Map Frame", "showTitle": true, "title": "Legend", "columns": 1
+                    },
+                    {
+                        "type": "CIMScaleLine", "name": "Scale Bar", "visible": true,
+                        "frame": {"rings": [[[0.5,1],[0.5,1.3],[3,1.3],[3,1],[0.5,1]]]},
+                        "mapFrame": "Map Frame", "unitLabel": "Miles", "divisions": 2,
+                        "subdivisions": 0, "divisionsBeforeZero": 0
+                    }
+                ]
+            },
+            "mapDefinitions": [{
+                "name": "Fixture Map", "uRI": "CIMPATH=map1/map1.xml",
+                "spatialReference": {"wkid": 4326}
+            }]
+        });
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+        let result = convert_pagx(&source, &output).unwrap();
+        let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(native["name"], "Fixture");
+        assert_eq!(native["elements"].as_array().unwrap().len(), 5);
+        let kinds: Vec<String> = native["elements"].as_array().unwrap().iter()
+            .flat_map(|e| e["kind"].as_object().unwrap().keys().cloned())
+            .collect();
+        for expected in ["MapFrame", "Rectangle", "Text", "Legend", "ScaleBar"] {
+            assert!(kinds.iter().any(|kind| kind == expected), "missing {expected}: {kinds:?}");
+        }
+        assert_eq!(result["status"], "converted_with_no_reported_losses");
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
     fn web_mercator_camera_converts_to_lon_lat() {
         let (lon, lat) = mercator_to_lonlat(-9_236_501.06078562, 4_864_553.063338841);
         assert!((lon - -82.94).abs() < 0.1);
