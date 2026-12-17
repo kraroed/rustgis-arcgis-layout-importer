@@ -24,7 +24,7 @@ fn cim_color(v: &Value) -> [u8; 4] {
     [channel(0, false), channel(1, false), channel(2, false), channel(3, true)]
 }
 fn symbol_layers<'a>(symbol: &'a Value) -> &'a [Value] {
-    obj(obj(obj(symbol, "symbol"), "symbol"), "symbolLayers")
+    obj(obj(symbol, "symbol"), "symbolLayers")
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[])
@@ -159,7 +159,7 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
         };
         let bbox = page_box(bounds, page_height, factor);
         let (map, lon, lat, scale) = camera_center(item, &maps, &mut warnings);
-        let (border, border_width) = stroke(obj(item, "graphicFrame"));
+        let (border, border_width) = stroke(obj(obj(item, "graphicFrame"), "borderSymbol"));
         let id = next_id; next_id += 1;
         frame_ids.insert(name.to_ascii_lowercase(), id);
         elements.push(element(id, name, obj(item, "visible").as_bool().unwrap_or(true), bbox, json!({
@@ -216,7 +216,7 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
                 _ => "Auto",
             };
             let (_, color) = stroke(obj(item, "lineSymbol"));
-            let text_size = number(obj(obj(obj(obj(item,"labelSymbol"),"symbol"),"symbol"),"height")).unwrap_or(10.0);
+            let text_size = number(obj(obj(obj(item,"labelSymbol"),"symbol"),"height")).unwrap_or(10.0);
             let id = next_id; next_id += 1;
             elements.push(element(id, name, visible, bbox, json!({"ScaleBar":{
                 "frame":frame_id, "units":units,
@@ -275,17 +275,17 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
         bail!("no editable layout elements could be converted from this PAGX");
     }
     let layout_name = string(obj(layout, "name")).unwrap_or("Imported ArcGIS Layout");
-    let native = json!({
-        "name": layout_name, "width": page_w_mm, "height": page_h_mm, "elements": elements
-    });
-    let serialized = serde_json::to_string_pretty(&native)?;
-    fs::write(output, serialized).with_context(|| format!("writing {}", output.display()))?;
     let counts = elements.iter().fold(HashMap::<String, usize>::new(), |mut counts, e| {
         if let Some(kind) = obj(e, "kind").as_object().and_then(|o| o.keys().next()) {
             *counts.entry(kind.clone()).or_default() += 1;
         }
         counts
     });
+    let native = json!({
+        "name": layout_name, "width": page_w_mm, "height": page_h_mm, "elements": elements
+    });
+    let serialized = serde_json::to_string_pretty(&native)?;
+    fs::write(output, serialized).with_context(|| format!("writing {}", output.display()))?;
     Ok(json!({
         "output": output.display().to_string(),
         "layout": layout_name,
