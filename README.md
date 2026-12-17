@@ -27,10 +27,10 @@ The `.aprx` and `.mxd` migration path requires ArcGIS Pro and its licensed Pytho
 
 ## Current implementation status
 
-- **PAGX first pass implemented:** page dimensions, map frames, camera centre/scale for Web Mercator and geographic coordinate systems, rectangular polygon graphics, text/paragraph text, legends and scale lines are written as native RustGIS elements.
+- **PAGX first pass implemented:** page dimensions, map frames, camera centre/scale for Web Mercator and geographic coordinate systems, simple axis-aligned rectangular graphics, text/paragraph text, legends and scale lines are written as native RustGIS elements. Non-rectangular polygons and polygons with holes are explicitly omitted instead of being distorted into rectangles.
 - **Conversion review items:** unsupported CIM element types are reported; ArcGIS dynamic text is retained as editable literal text and flagged for review; unsupported spatial references are reported and use a neutral frame centre rather than silently misprojecting it.
 - **Not implemented yet:** picture extraction, arbitrary paths/polygons, advanced symbol effects, complete legend styling, APRX layout selection, and direct ArcPy bridge orchestration.
-- **Validation pending:** the first real PAGX fixture has been inspected and is being used to verify placement and element fidelity. The converter is not yet release-ready. The MXD fixture requires ArcGIS Pro to migrate to PAGX before it can be tested end-to-end.
+- **Validation pending:** automated tests cover the end-to-end CIM-to-native-layout conversion path. The supplied real PAGX has been inspected, but visual placement and fidelity still require import/render testing in RustGIS on Windows. The converter is not yet release-ready. The MXD fixture requires ArcGIS Pro to migrate to PAGX before it can be tested end-to-end.
 
 ## Install
 
