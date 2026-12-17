@@ -1,0 +1,72 @@
+{
+  "id": "arcgis-layout-importer",
+  "name": "ArcGIS Layout Converter & Importer",
+  "version": "0.1.0",
+  "description": "Convert ArcGIS Pro and ArcMap layouts into editable native RustGIS layout documents.",
+  "author": "kraroed",
+  "license": "MIT",
+  "abi": 1,
+  "minRustgisVersion": "0.11.0",
+  "runtime": "process",
+  "run": {
+    "windows": [
+      "bin/windows/plugin.exe"
+    ],
+    "macos": [
+      "bin/macos/plugin"
+    ],
+    "linux": [
+      "bin/linux/plugin"
+    ]
+  },
+  "permissions": [
+    "files"
+  ],
+  "tools": [
+    {
+      "id": "import-arcgis-layout",
+      "name": "Import ArcGIS Layout",
+      "toolbox": "Layout",
+      "summary": "Convert an ArcGIS Pro .pagx layout, or an ArcGIS Pro .aprx / ArcMap .mxd source, into a native RustGIS .rgislayout document with a conversion report.",
+      "params": [
+        {
+          "name": "path",
+          "label": "ArcGIS layout or project (.pagx, .aprx, .mxd)",
+          "kind": "file",
+          "mode": "path",
+          "required": true,
+          "help": "Select an ArcGIS Pro layout, project, or legacy ArcMap document.",
+          "extensions": [
+            "pagx",
+            "aprx",
+            "mxd"
+          ]
+        },
+        {
+          "name": "out_path",
+          "label": "Save native RustGIS layout (.rgislayout)",
+          "kind": "file",
+          "mode": "save",
+          "required": true,
+          "extensions": [
+            "rgislayout"
+          ],
+          "default": "imported.rgislayout",
+          "help": "Choose where to save the editable RustGIS layout document."
+        }
+      ]
+    }
+  ],
+  "tab": {
+    "label": "Publish",
+    "groups": [
+      {
+        "label": "Layout Import",
+        "items": [
+          "tool:import-arcgis-layout"
+        ]
+      }
+    ]
+  },
+  "homepage": "https://github.com/kraroed/rustgis-arcgis-layout-importer"
+}
