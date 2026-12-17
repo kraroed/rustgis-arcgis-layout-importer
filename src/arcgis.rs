@@ -142,7 +142,8 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
     let page_h_mm = page_height * factor;
     let map_defs = obj(&document, "mapDefinitions").as_array().cloned().unwrap_or_default();
     let maps: HashMap<String, Value> = map_defs.into_iter().filter_map(|m| {
-        string(obj(&m, "uRI")).map(|uri| (uri.to_string(), m))
+        let uri = string(obj(&m, "uRI"))?.to_string();
+        Some((uri, m))
     }).collect();
     let source_elements = obj(layout, "elements").as_array().ok_or_else(|| anyhow!("PAGX layout has no elements array"))?;
     let mut warnings = Vec::new();
