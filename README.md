@@ -6,14 +6,14 @@ A native RustGIS process plugin for converting ArcGIS Pro and ArcMap layouts int
 
 - Import ArcGIS Pro layout files (`.pagx`).
 - Import layouts from ArcGIS Pro projects (`.aprx`), including projects with multiple layouts.
-- Import legacy ArcMap documents (`.mxd`) through Esri's supported ArcGIS Pro document-migration API.
+- Migrate legacy ArcMap documents (`.mxd`) through Esri's supported ArcGIS Pro document-migration API.
 - Rebuild layout elements as native RustGIS objects wherever the target model supports them.
 - Preserve page dimensions, element placement, text styling, map-frame extents/scales, pictures, legends and map surrounds where possible.
 - Produce a conversion report listing preserved, approximated, unsupported and omitted content. Never silently discard content.
 
 ## Native output
 
-RustGIS stores editable layouts as JSON `.rgislayout` files. The plugin targets that native format so imported layouts can be opened with RustGIS' existing layout import workflow. Map data itself is not embedded in an ArcGIS layout file; map frames must be matched to maps/layers available in the RustGIS project. Unmatched frames will be reported and require reassignment or use of the active map.
+RustGIS stores editable layouts as JSON `.rgislayout` files. The plugin targets that native format so imported layouts can be opened with RustGIS' existing layout import workflow. Map data itself is not embedded in an ArcGIS layout file; map frames must be matched to maps/layers available in the RustGIS project. A frame whose map is not present in the project will need reassignment when the layout is opened.
 
 ## Source formats and adapters
 
@@ -23,11 +23,14 @@ RustGIS stores editable layouts as JSON `.rgislayout` files. The plugin targets 
 | `.aprx` | Enumerate layouts through Esri ArcPy `arcpy.mp`; export each selected layout to `.pagx` for the common CIM converter. |
 | `.mxd` | Use ArcGIS Pro's `ArcGISProject.importDocument()` migration API, then export the imported layout to `.pagx`. |
 
-The `.aprx` and `.mxd` adapters require an ArcGIS Pro installation and its licensed Python environment. Direct `.pagx` conversion is designed to run without ArcGIS installed. The importer itself does not require QGIS.
+The `.aprx` and `.mxd` migration path requires ArcGIS Pro and its licensed Python environment. Direct `.pagx` conversion is designed to run without ArcGIS installed. The importer itself does not require QGIS.
 
-## Development status
+## Current implementation status
 
-This repository is in its initial implementation phase. The first milestone is a safe source inspector and native layout writer, followed by element-by-element conversion and fixture-based validation against real ArcGIS files. Support is not claimed until a format has fixtures and passing tests.
+- **PAGX first pass implemented:** page dimensions, map frames, camera centre/scale for Web Mercator and geographic coordinate systems, rectangular polygon graphics, text/paragraph text, legends and scale lines are written as native RustGIS elements.
+- **Conversion review items:** unsupported CIM element types are reported; ArcGIS dynamic text is retained as editable literal text and flagged for review; unsupported spatial references are reported and use a neutral frame centre rather than silently misprojecting it.
+- **Not implemented yet:** picture extraction, arbitrary paths/polygons, advanced symbol effects, complete legend styling, APRX layout selection, and direct ArcPy bridge orchestration.
+- **Validation pending:** the first real PAGX fixture has been inspected and is being used to verify placement and element fidelity. The converter is not yet release-ready. The MXD fixture requires ArcGIS Pro to migrate to PAGX before it can be tested end-to-end.
 
 ## Install
 
