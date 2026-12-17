@@ -41,6 +41,38 @@ fn stroke(symbol: &Value) -> ([u8; 4], f64) {
     }
     ([0, 0, 0, 0], 0.0)
 }
+fn rectangular_ring_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
+    // A native RustGIS Rectangle is only a faithful replacement for one simple,
+    // axis-aligned four-corner ring. Do not silently turn arbitrary polygons or
+    // polygons with holes into bounding boxes.
+    let rings = obj(v, "rings").as_array()?;
+    if rings.len() != 1 {
+        return None;
+    }
+    let points = rings.first()?.as_array()?;
+    let mut corners: Vec<(f64, f64)> = Vec::new();
+    for point in points {
+        let pair = point.as_array()?;
+        let (x, y) = (pair.first().and_then(number)?, pair.get(1).and_then(number)?);
+        if !corners.iter().any(|(px, py)| (px - x).abs() < 1e-9 && (py - y).abs() < 1e-9) {
+            corners.push((x, y));
+        }
+    }
+    if corners.len() != 4 {
+        return None;
+    }
+    let min_x = corners.iter().map(|p| p.0).reduce(f64::min)?;
+    let max_x = corners.iter().map(|p| p.0).reduce(f64::max)?;
+    let min_y = corners.iter().map(|p| p.1).reduce(f64::min)?;
+    let max_y = corners.iter().map(|p| p.1).reduce(f64::max)?;
+    if max_x <= min_x || max_y <= min_y {
+        return None;
+    }
+    let has = |x: f64, y: f64| corners.iter().any(|(px, py)| (px - x).abs() < 1e-9 && (py - y).abs() < 1e-9);
+    (has(min_x, min_y) && has(min_x, max_y) && has(max_x, min_y) && has(max_x, max_y))
+        .then_some((min_x, min_y, max_x, max_y))
+}
+
 fn rings_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
     let rings = obj(v, "rings").as_array()?;
     let mut xs = Vec::new();
@@ -234,16 +266,24 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
             let graphic_type = string(obj(graphic, "type")).unwrap_or("");
             if graphic_type == "CIMPolygonGraphic" {
                 let geometry = obj(graphic, "polygon");
-                if let Some(bounds) = rings_bounds(geometry) {
+                if let Some(bounds) = rectangular_ring_bounds(geometry) {
                     let bbox = page_box(bounds, page_height, factor);
-                    let fill = fill_color(obj(graphic, "symbol"), [0,0,0,0]);
-                    let (outline, width) = stroke(obj(graphic, "symbol"));
+                    let symbol = obj(graphic, "symbol");
+                    let fill = fill_color(symbol, [0,0,0,0]);
+                    let (outline, width) = stroke(symbol);
+                    let unsupported: Vec<&str> = symbol_layers(symbol).iter()
+                        .filter_map(|layer| string(obj(layer, "type")))
+                        .filter(|kind| !matches!(*kind, "CIMSolidFill" | "CIMSolidStroke"))
+                        .collect();
                     let id = next_id; next_id += 1;
                     elements.push(element(id, name, visible, bbox, json!({"Rectangle":{
                         "fill":fill, "outline":outline, "width":width
                     }})));
+                    if !unsupported.is_empty() {
+                        warnings.push(format!("Graphic '{name}' uses ArcGIS symbol layer(s) {}. The supported solid fill/stroke portions were imported; other symbol effects need manual reconstruction.", unsupported.join(", ")));
+                    }
                 } else {
-                    warnings.push(format!("Graphic '{name}' has unsupported polygon geometry and was omitted."));
+                    warnings.push(format!("Graphic '{name}' is not a simple axis-aligned rectangle (or has holes); it was omitted rather than replaced with an inaccurate bounding box."));
                 }
                 continue;
             }
@@ -308,6 +348,21 @@ mod tests {
         assert!((lon - -82.94).abs() < 0.1);
         assert!((lat - 40.0).abs() < 0.2);
     }
+    #[test]
+    fn only_simple_axis_aligned_polygon_rings_become_rectangles() {
+        let rectangle = json!({"rings":[[[0,0],[4,0],[4,2],[0,2],[0,0]]]});
+        assert_eq!(rectangular_ring_bounds(&rectangle), Some((0.0, 0.0, 4.0, 2.0)));
+
+        let rotated = json!({"rings":[[[0,1],[2,0],[4,1],[2,2],[0,1]]]});
+        assert_eq!(rectangular_ring_bounds(&rotated), None);
+
+        let with_hole = json!({"rings":[
+            [[0,0],[4,0],[4,2],[0,2],[0,0]],
+            [[1,0.5],[3,0.5],[3,1.5],[1,1.5],[1,0.5]]
+        ]});
+        assert_eq!(rectangular_ring_bounds(&with_hole), None);
+    }
+
     #[test]
     fn arcgis_alpha_is_scaled_to_rgba() {
         let color = cim_color(&json!({"values":[178,178,178,100]}));
