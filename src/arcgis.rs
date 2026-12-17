@@ -1,4 +1,5 @@
 use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine;
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs, path::Path};
 
@@ -71,6 +72,26 @@ fn rectangular_ring_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
     let has = |x: f64, y: f64| corners.iter().any(|(px, py)| (px - x).abs() < 1e-9 && (py - y).abs() < 1e-9);
     (has(min_x, min_y) && has(min_x, max_y) && has(max_x, min_y) && has(max_x, max_y))
         .then_some((min_x, min_y, max_x, max_y))
+}
+
+fn embedded_picture(graphic: &Value) -> Option<String> {
+    let raw = string(obj(graphic, "pictureURL"))?.trim();
+    let encoded = if let Some((header, data)) = raw.split_once(',') {
+        if !header.to_ascii_lowercase().starts_with("data:image/png;base64")
+            && !header.to_ascii_lowercase().starts_with("data:image/jpeg;base64")
+            && !header.to_ascii_lowercase().starts_with("data:image/jpg;base64")
+        {
+            return None;
+        }
+        data
+    } else {
+        raw
+    };
+    let compact: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(&compact).ok()?;
+    let is_png = bytes.starts_with(b"\\x89PNG\\r\\n\\x1a\\n");
+    let is_jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
+    (is_png || is_jpeg).then_some(compact)
 }
 
 fn rings_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
@@ -264,6 +285,21 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
         if kind == "CIMGraphicElement" {
             let graphic = obj(item, "graphic");
             let graphic_type = string(obj(graphic, "type")).unwrap_or("");
+            if graphic_type == "CIMPictureGraphic" {
+                let Some(image) = embedded_picture(graphic) else {
+                    let source = string(obj(graphic, "sourceURL")).or_else(|| string(obj(graphic, "referenceURI"))).unwrap_or("no embedded image data");
+                    warnings.push(format!("Picture '{name}' could not be embedded from '{source}'. Only embedded PNG/JPEG picture data is supported in this build; the picture was omitted."));
+                    continue;
+                };
+                let Some(bounds) = rings_bounds(obj(graphic, "shape")) else {
+                    warnings.push(format!("Picture '{name}' has no usable rectangular frame geometry and was omitted."));
+                    continue;
+                };
+                let bbox = page_box(bounds, page_height, factor);
+                let id = next_id; next_id += 1;
+                elements.push(element(id, name, visible, bbox, json!({"Picture":{"image":image}})));
+                continue;
+            }
             if graphic_type == "CIMPolygonGraphic" {
                 let geometry = obj(graphic, "polygon");
                 if let Some(bounds) = rectangular_ring_bounds(geometry) {
@@ -382,6 +418,14 @@ mod tests {
                         }
                     },
                     {
+                        "type": "CIMGraphicElement", "name": "Embedded Logo", "visible": true,
+                        "graphic": {
+                            "type": "CIMPictureGraphic",
+                            "pictureURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVxQAAAAASUVORK5CYII=",
+                            "shape": {"rings": [[[4,1],[4,2],[5,2],[5,1],[4,1]]]}
+                        }
+                    },
+                    {
                         "type": "CIMLegend", "name": "Legend", "visible": true,
                         "frame": {"rings": [[[8,1],[8,3],[10,3],[10,1],[8,1]]]},
                         "mapFrame": "Map Frame", "showTitle": true, "title": "Legend", "columns": 1
@@ -403,11 +447,11 @@ mod tests {
         let result = convert_pagx(&source, &output).unwrap();
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["name"], "Fixture");
-        assert_eq!(native["elements"].as_array().unwrap().len(), 5);
+        assert_eq!(native["elements"].as_array().unwrap().len(), 6);
         let kinds: Vec<String> = native["elements"].as_array().unwrap().iter()
             .flat_map(|e| e["kind"].as_object().unwrap().keys().cloned())
             .collect();
-        for expected in ["MapFrame", "Rectangle", "Text", "Legend", "ScaleBar"] {
+        for expected in ["MapFrame", "Rectangle", "Text", "Picture", "Legend", "ScaleBar"] {
             assert!(kinds.iter().any(|kind| kind == expected), "missing {expected}: {kinds:?}");
         }
         assert_eq!(result["status"], "converted_with_no_reported_losses");
