@@ -24,10 +24,10 @@ fn cim_color(v: &Value) -> [u8; 4] {
     [channel(0, false), channel(1, false), channel(2, false), channel(3, true)]
 }
 fn symbol_layers<'a>(symbol: &'a Value) -> &'a [Value] {
-    obj(obj(symbol, "symbol"), "symbolLayers")
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+    let inner = obj(symbol, "symbol");
+    obj(inner, "symbolLayers").as_array()
+        .or_else(|| obj(obj(inner, "symbol"), "symbolLayers").as_array())
+        .map(Vec::as_slice).unwrap_or(&[])
 }
 fn fill_color(symbol: &Value, fallback: [u8; 4]) -> [u8; 4] {
     symbol_layers(symbol).iter().find(|l| string(obj(l, "type")) == Some("CIMSolidFill"))
@@ -114,7 +114,7 @@ fn text_bbox(graphic: &Value, page_width: f64, page_height: f64, factor: f64, si
     let y = number(obj(shape, "y"))?;
     // ArcGIS point text is anchored at its insertion point. Give it a page-width text box
     // and a font-relative height so it remains editable rather than rasterizing it.
-    let h = (size_pt / 72.0 * 1.65).max(0.22);
+    let h = (size_pt / 72.0).max(0.22);
     Some((x * factor, (page_height - y - h) * factor, (page_width - x - 0.15).max(0.2) * factor, h * factor))
 }
 
