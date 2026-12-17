@@ -89,7 +89,7 @@ fn embedded_picture(graphic: &Value) -> Option<String> {
     };
     let compact: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD.decode(&compact).ok()?;
-    let is_png = bytes.starts_with(b"\\x89PNG\\r\\n\\x1a\\n");
+    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
     let is_jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
     (is_png || is_jpeg).then_some(compact)
 }
