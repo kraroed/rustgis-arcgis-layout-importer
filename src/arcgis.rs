@@ -281,6 +281,7 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
         }
         counts
     });
+    let converted_count = elements.len();
     let native = json!({
         "name": layout_name, "width": page_w_mm, "height": page_h_mm, "elements": elements
     });
@@ -290,7 +291,7 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
         "output": output.display().to_string(),
         "layout": layout_name,
         "page_mm": {"width":page_w_mm,"height":page_h_mm},
-        "elements_converted": elements.len(),
+        "elements_converted": converted_count,
         "element_types": counts,
         "warnings": warnings,
         "status": if warnings.is_empty() {"converted_with_no_reported_losses"} else {"converted_with_review_items"}
