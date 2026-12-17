@@ -30,7 +30,7 @@ Every unsupported or approximated element must appear in the conversion report. 
 
 ## Fixture notes
 
-The first supplied PAGX fixture is an 11 × 8.5 inch landscape layout containing one map frame, two polygon/text graphic elements plus a title, a legend, and a scale line. It exercises the current map-frame, rectangle, text, legend and scale-bar paths. Its service-credit text contains an ArcGIS dynamic text expression and is therefore reported for manual review.
+The first supplied PAGX fixture is an 11 × 8.5 inch landscape layout containing one map frame, one polygon graphic, two text graphics, a legend, and a scale line. It exercises the current map-frame, rectangle, text, legend and scale-bar paths. Its service-credit text contains an ArcGIS dynamic text expression and is therefore reported for manual review.
 
 The supplied MXD is an ArcMap 10.8 compound document. It cannot be read by the PAGX JSON parser; migrate it with ArcGIS Pro's supported `importDocument()` workflow and export the resulting layout to PAGX before conversion. This preserves the source document and avoids reverse-engineering the proprietary MXD container.
 
