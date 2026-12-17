@@ -115,7 +115,7 @@ fn text_bbox(graphic: &Value, page_width: f64, page_height: f64, factor: f64, si
     // ArcGIS point text is anchored at its insertion point. Give it a page-width text box
     // and a font-relative height so it remains editable rather than rasterizing it.
     let h = (size_pt / 72.0).max(0.22);
-    Some((x * factor, (page_height - y - h) * factor, (page_width - x - 0.15).max(0.2) * factor, h * factor))
+    Some((x * factor, (page_height - y - h / 2.0) * factor, (page_width - x - 0.15).max(0.2) * factor, h * factor))
 }
 
 pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
