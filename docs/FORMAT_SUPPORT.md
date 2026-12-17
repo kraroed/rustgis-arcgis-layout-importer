@@ -10,12 +10,30 @@ The optional ArcGIS Pro bridge is required for APRX and MXD sources. Direct PAGX
 
 ## Target format
 
-The target is RustGIS' editable RGISLAYOUT JSON document, not a PDF or flattened screenshot. The converter must construct native RustGIS element variants and retain editability.
+The target is RustGIS' editable RGISLAYOUT JSON document, not a PDF or flattened screenshot. The converter constructs native RustGIS element variants so supported content remains editable.
+
+## First PAGX implementation
+
+The current first pass converts:
+
+- Page dimensions and orientation into millimetres.
+- Map frames, map names, camera scale and camera centre (Web Mercator and geographic coordinates).
+- Axis-aligned polygon graphics into native rectangles.
+- Point and paragraph text into editable text elements, including font family, size, colour, weight, alignment and wrapping.
+- Legends and scale lines into native RustGIS legend and scale-bar elements.
+
+This is a first pass, not complete fidelity. It does not yet extract pictures, reconstruct arbitrary paths/polygons, preserve all CIM symbol effects, or reproduce every ArcGIS legend setting. ArcGIS dynamic text is retained as literal editable text and explicitly flagged for review. A map frame's map data and layers are not embedded in PAGX; RustGIS must have a matching map or the user must reassign the frame after import.
 
 ## Data-loss policy
 
 Every unsupported or approximated element must appear in the conversion report. Examples include unavailable fonts, ArcGIS-only dynamic text, advanced symbol effects, unsupported map surrounds, and data sources that cannot be reconnected. A preview image may be retained as a reference, but must never be presented as an editable conversion.
 
+## Fixture notes
+
+The first supplied PAGX fixture is an 11 × 8.5 inch landscape layout containing one map frame, two polygon/text graphic elements plus a title, a legend, and a scale line. It exercises the current map-frame, rectangle, text, legend and scale-bar paths. Its service-credit text contains an ArcGIS dynamic text expression and is therefore reported for manual review.
+
+The supplied MXD is an ArcMap 10.8 compound document. It cannot be read by the PAGX JSON parser; migrate it with ArcGIS Pro's supported `importDocument()` workflow and export the resulting layout to PAGX before conversion. This preserves the source document and avoids reverse-engineering the proprietary MXD container.
+
 ## Current status
 
-The repository scaffold and ArcGIS Pro source bridge are in place. The native CIM-to-RustGIS element converter and real-file fixture suite are still under development. No source format is declared fully supported until its converter and tests are complete.
+The PAGX converter's first pass is implemented; fixture-based placement and fidelity validation is in progress. APRX and MXD bridge orchestration, picture extraction, advanced graphics, and broader format coverage remain under development. No source format is declared fully supported until its converter and tests are complete.
