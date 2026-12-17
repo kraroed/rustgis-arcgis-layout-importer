@@ -1,0 +1,314 @@
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Value};
+use std::{collections::HashMap, fs, path::Path};
+
+const MM_PER_INCH: f64 = 25.4;
+
+fn obj<'a>(v: &'a Value, key: &str) -> &'a Value {
+    v.get(key).unwrap_or(&Value::Null)
+}
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|n| n.is_finite())
+}
+fn string(v: &Value) -> Option<&str> {
+    v.as_str()
+}
+fn cim_color(v: &Value) -> [u8; 4] {
+    let values = obj(v, "values").as_array();
+    let Some(values) = values else { return [0, 0, 0, 0] };
+    let channel = |i: usize, alpha: bool| -> u8 {
+        let n = values.get(i).and_then(number).unwrap_or(0.0);
+        let n = if alpha { n * 2.55 } else { n };
+        n.round().clamp(0.0, 255.0) as u8
+    };
+    [channel(0, false), channel(1, false), channel(2, false), channel(3, true)]
+}
+fn symbol_layers<'a>(symbol: &'a Value) -> &'a [Value] {
+    obj(obj(obj(symbol, "symbol"), "symbol"), "symbolLayers")
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+fn fill_color(symbol: &Value, fallback: [u8; 4]) -> [u8; 4] {
+    symbol_layers(symbol).iter().find(|l| string(obj(l, "type")) == Some("CIMSolidFill"))
+        .map(|l| cim_color(obj(l, "color"))).unwrap_or(fallback)
+}
+fn stroke(symbol: &Value) -> ([u8; 4], f64) {
+    for layer in symbol_layers(symbol) {
+        if string(obj(layer, "type")) == Some("CIMSolidStroke") {
+            return (cim_color(obj(layer, "color")), number(obj(layer, "width")).unwrap_or(0.0));
+        }
+    }
+    ([0, 0, 0, 0], 0.0)
+}
+fn rings_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
+    let rings = obj(v, "rings").as_array()?;
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    for ring in rings {
+        if let Some(points) = ring.as_array() {
+            for point in points {
+                if let Some(pair) = point.as_array() {
+                    if let (Some(x), Some(y)) = (pair.first().and_then(number), pair.get(1).and_then(number)) {
+                        xs.push(x); ys.push(y);
+                    }
+                }
+            }
+        }
+    }
+    let min_x = xs.iter().copied().reduce(f64::min)?;
+    let max_x = xs.iter().copied().reduce(f64::max)?;
+    let min_y = ys.iter().copied().reduce(f64::min)?;
+    let max_y = ys.iter().copied().reduce(f64::max)?;
+    (max_x > min_x && max_y > min_y).then_some((min_x, min_y, max_x, max_y))
+}
+fn page_box(bounds: (f64, f64, f64, f64), page_height: f64, factor: f64) -> (f64, f64, f64, f64) {
+    let (left, bottom, right, top) = bounds;
+    (left * factor, (page_height - top) * factor, (right - left) * factor, (top - bottom) * factor)
+}
+fn element(id: u32, name: &str, visible: bool, bbox: (f64, f64, f64, f64), kind: Value) -> Value {
+    json!({
+        "id": id, "name": name, "x": bbox.0, "y": bbox.1, "w": bbox.2, "h": bbox.3,
+        "visible": visible, "kind": kind
+    })
+}
+fn mercator_to_lonlat(x: f64, y: f64) -> (f64, f64) {
+    let radius = 6_378_137.0;
+    ((x / radius).to_degrees(), (2.0 * (y / radius).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees())
+}
+fn camera_center(frame: &Value, maps: &HashMap<String, Value>, warnings: &mut Vec<String>) -> (String, f64, f64, f64) {
+    let uri = string(obj(frame, "uRI")).unwrap_or("");
+    let map = maps.get(uri);
+    let map_name = map.and_then(|m| string(obj(m, "name"))).unwrap_or("Imported map").to_string();
+    let camera = obj(obj(frame, "view"), "camera");
+    let x = number(obj(camera, "x")).unwrap_or(0.0);
+    let y = number(obj(camera, "y")).unwrap_or(0.0);
+    let sr = map.map(|m| obj(m, "spatialReference")).unwrap_or(&Value::Null);
+    let wkid = obj(sr, "latestWkid").as_i64().or_else(|| obj(sr, "wkid").as_i64()).unwrap_or(0);
+    let (lon, lat) = match wkid {
+        3857 | 102100 => mercator_to_lonlat(x, y),
+        4326 | 4269 => (x, y),
+        _ => {
+            warnings.push(format!("Map frame '{}': spatial reference WKID {} is not yet transformed; its centre was set to 0, 0.", string(obj(frame, "name")).unwrap_or("Map Frame"), wkid));
+            (0.0, 0.0)
+        }
+    };
+    let scale = number(obj(camera, "scale")).unwrap_or(100_000.0).clamp(0.5, 1.0e10);
+    (map_name, lon.clamp(-540.0, 540.0), lat.clamp(-90.0, 90.0), scale)
+}
+fn text_style(graphic: &Value) -> (f64, [u8; 4], String, bool, bool, String) {
+    let symbol = obj(obj(graphic, "symbol"), "symbol");
+    let size = number(obj(symbol, "height")).unwrap_or(10.0).clamp(1.0, 500.0);
+    let color = fill_color(obj(graphic, "symbol"), [0, 0, 0, 255]);
+    let font = string(obj(symbol, "fontFamilyName")).unwrap_or("").to_string();
+    let style = string(obj(symbol, "fontStyleName")).unwrap_or("").to_ascii_lowercase();
+    let bold = style.contains("bold") || style.contains("demi") || style.contains("heavy");
+    let italic = style.contains("italic") || style.contains("oblique");
+    let align = string(obj(symbol, "horizontalAlignment")).unwrap_or("Left").to_string();
+    (size, color, font, bold, italic, align)
+}
+fn text_bbox(graphic: &Value, page_width: f64, page_height: f64, factor: f64, size_pt: f64) -> Option<(f64, f64, f64, f64)> {
+    let shape = obj(graphic, "shape");
+    if let Some(b) = rings_bounds(shape) { return Some(page_box(b, page_height, factor)); }
+    let x = number(obj(shape, "x"))?;
+    let y = number(obj(shape, "y"))?;
+    // ArcGIS point text is anchored at its insertion point. Give it a page-width text box
+    // and a font-relative height so it remains editable rather than rasterizing it.
+    let h = (size_pt / 72.0 * 1.65).max(0.22);
+    Some((x * factor, (page_height - y - h) * factor, (page_width - x - 0.15).max(0.2) * factor, h * factor))
+}
+
+pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
+    let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    let document: Value = serde_json::from_slice(&bytes)
+        .with_context(|| "the .pagx file is not a readable ArcGIS Pro CIM JSON document")?;
+    if string(obj(&document, "type")) != Some("CIMLayoutDocument") {
+        bail!("the selected .pagx is not a CIMLayoutDocument");
+    }
+    let layout = obj(&document, "layoutDefinition");
+    let page = obj(layout, "page");
+    let page_width = number(obj(page, "width")).ok_or_else(|| anyhow!("PAGX page width is missing"))?;
+    let page_height = number(obj(page, "height")).ok_or_else(|| anyhow!("PAGX page height is missing"))?;
+    let wkid = obj(obj(page, "units"), "uwkid").as_i64().unwrap_or(109008);
+    let factor = match wkid {
+        109008 => MM_PER_INCH,
+        109007 => 1.0,
+        109006 => 10.0,
+        109005 => MM_PER_INCH / 72.0,
+        9001 => 1000.0,
+        _ => bail!("PAGX page units WKID {wkid} are not yet supported; no output was written"),
+    };
+    let page_w_mm = page_width * factor;
+    let page_h_mm = page_height * factor;
+    let map_defs = obj(&document, "mapDefinitions").as_array().cloned().unwrap_or_default();
+    let maps: HashMap<String, Value> = map_defs.into_iter().filter_map(|m| {
+        string(obj(&m, "uRI")).map(|uri| (uri.to_string(), m))
+    }).collect();
+    let source_elements = obj(layout, "elements").as_array().ok_or_else(|| anyhow!("PAGX layout has no elements array"))?;
+    let mut warnings = Vec::new();
+    let mut elements = Vec::new();
+    let mut frame_ids: HashMap<String, u32> = HashMap::new();
+    let mut next_id = 1u32;
+
+    // Map frames first, so surrounds can refer to their native RustGIS frame IDs.
+    for item in source_elements.iter().filter(|e| string(obj(e, "type")) == Some("CIMMapFrame")) {
+        let name = string(obj(item, "name")).unwrap_or("Map Frame");
+        let Some(bounds) = rings_bounds(obj(item, "frame")) else {
+            warnings.push(format!("Map frame '{name}' has no rectangular frame geometry and was omitted."));
+            continue;
+        };
+        let bbox = page_box(bounds, page_height, factor);
+        let (map, lon, lat, scale) = camera_center(item, &maps, &mut warnings);
+        let (border, border_width) = stroke(obj(item, "graphicFrame"));
+        let id = next_id; next_id += 1;
+        frame_ids.insert(name.to_ascii_lowercase(), id);
+        elements.push(element(id, name, obj(item, "visible").as_bool().unwrap_or(true), bbox, json!({
+            "MapFrame": {
+                "map": map, "center": {"x": lon, "y": lat}, "scale": scale,
+                "border_color": border, "border_width": border_width
+            }
+        })));
+    }
+
+    for item in source_elements {
+        let kind = string(obj(item, "type")).unwrap_or("");
+        if kind == "CIMMapFrame" { continue; }
+        let name = string(obj(item, "name")).unwrap_or("Imported element");
+        let visible = obj(item, "visible").as_bool().unwrap_or(true);
+        let frame_name = string(obj(item, "mapFrame")).unwrap_or("");
+        let frame_id = frame_ids.get(&frame_name.to_ascii_lowercase()).copied()
+            .or_else(|| frame_ids.values().next().copied());
+        if kind == "CIMLegend" {
+            let Some(frame_id) = frame_id else {
+                warnings.push(format!("Legend '{name}' was omitted because its map frame was not imported."));
+                continue;
+            };
+            let Some(bounds) = rings_bounds(obj(item, "frame")) else {
+                warnings.push(format!("Legend '{name}' has no usable frame geometry and was omitted."));
+                continue;
+            };
+            let bbox = page_box(bounds, page_height, factor);
+            let title = if obj(item, "showTitle").as_bool().unwrap_or(false) {
+                string(obj(item, "title")).unwrap_or("").to_string()
+            } else { String::new() };
+            let id = next_id; next_id += 1;
+            elements.push(element(id, name, visible, bbox, json!({"Legend":{
+                "frame":frame_id, "title":title, "columns":obj(item,"columns").as_u64().unwrap_or(1).clamp(1,6)
+            }})));
+            continue;
+        }
+        if kind == "CIMScaleLine" {
+            let Some(frame_id) = frame_id else {
+                warnings.push(format!("Scale bar '{name}' was omitted because its map frame was not imported."));
+                continue;
+            };
+            let Some(bounds) = rings_bounds(obj(item, "frame")) else {
+                warnings.push(format!("Scale bar '{name}' has no usable frame geometry and was omitted."));
+                continue;
+            };
+            let bbox = page_box(bounds, page_height, factor);
+            let unit = string(obj(item, "unitLabel")).unwrap_or("Automatic");
+            let units = match unit.to_ascii_lowercase().as_str() {
+                "miles" | "mile" => "Miles",
+                "feet" | "foot" => "Feet",
+                "kilometers" | "kilometres" | "km" => "Kilometers",
+                "meters" | "metres" | "m" => "Meters",
+                _ => "Auto",
+            };
+            let (_, color) = stroke(obj(item, "lineSymbol"));
+            let text_size = number(obj(obj(obj(obj(item,"labelSymbol"),"symbol"),"symbol"),"height")).unwrap_or(10.0);
+            let id = next_id; next_id += 1;
+            elements.push(element(id, name, visible, bbox, json!({"ScaleBar":{
+                "frame":frame_id, "units":units,
+                "divisions":obj(item,"divisions").as_u64().unwrap_or(4).clamp(1,10),
+                "subdivisions":obj(item,"subdivisions").as_u64().unwrap_or(0).min(10),
+                "divisions_before_zero":obj(item,"divisionsBeforeZero").as_u64().unwrap_or(0).min(2),
+                "color":if color[3] == 0 {[0,0,0,255]} else {color},
+                "text_size":text_size, "unit_label":string(obj(item,"unitLabel")).unwrap_or("").to_string()
+            } })));
+            continue;
+        }
+        if kind == "CIMGraphicElement" {
+            let graphic = obj(item, "graphic");
+            let graphic_type = string(obj(graphic, "type")).unwrap_or("");
+            if graphic_type == "CIMPolygonGraphic" {
+                let geometry = obj(graphic, "polygon");
+                if let Some(bounds) = rings_bounds(geometry) {
+                    let bbox = page_box(bounds, page_height, factor);
+                    let fill = fill_color(obj(graphic, "symbol"), [0,0,0,0]);
+                    let (outline, width) = stroke(obj(graphic, "symbol"));
+                    let id = next_id; next_id += 1;
+                    elements.push(element(id, name, visible, bbox, json!({"Rectangle":{
+                        "fill":fill, "outline":outline, "width":width
+                    }})));
+                } else {
+                    warnings.push(format!("Graphic '{name}' has unsupported polygon geometry and was omitted."));
+                }
+                continue;
+            }
+            if graphic_type == "CIMTextGraphic" || graphic_type == "CIMParagraphTextGraphic" {
+                let (size, color, font, bold, italic, align) = text_style(graphic);
+                let Some(bbox) = text_bbox(graphic, page_width, page_height, factor, size) else {
+                    warnings.push(format!("Text '{name}' has no usable text geometry and was omitted."));
+                    continue;
+                };
+                let text = string(obj(graphic, "text")).unwrap_or("").to_string();
+                let mut text_kind = json!({"text":text,"size":size,"color":color,"bold":bold,"italic":italic,
+                    "wrap":graphic_type == "CIMParagraphTextGraphic"});
+                if !font.is_empty() { text_kind["font_name"] = json!(font); }
+                if align.eq_ignore_ascii_case("center") { text_kind["align"] = json!("Center"); }
+                else if align.eq_ignore_ascii_case("right") { text_kind["align"] = json!("Right"); }
+                let id = next_id; next_id += 1;
+                elements.push(element(id, name, visible, bbox, json!({"Text":text_kind})));
+                if text.contains("<dyn ") {
+                    warnings.push(format!("Text '{name}' contains an ArcGIS dynamic text expression; the expression was retained as editable literal text and needs manual review."));
+                }
+                continue;
+            }
+            warnings.push(format!("Graphic '{name}' ({graphic_type}) is not yet supported and was omitted."));
+            continue;
+        }
+        warnings.push(format!("Element '{name}' ({kind}) is not yet supported and was omitted."));
+    }
+
+    if elements.is_empty() {
+        bail!("no editable layout elements could be converted from this PAGX");
+    }
+    let layout_name = string(obj(layout, "name")).unwrap_or("Imported ArcGIS Layout");
+    let native = json!({
+        "name": layout_name, "width": page_w_mm, "height": page_h_mm, "elements": elements
+    });
+    let serialized = serde_json::to_string_pretty(&native)?;
+    fs::write(output, serialized).with_context(|| format!("writing {}", output.display()))?;
+    let counts = elements.iter().fold(HashMap::<String, usize>::new(), |mut counts, e| {
+        if let Some(kind) = obj(e, "kind").as_object().and_then(|o| o.keys().next()) {
+            *counts.entry(kind.clone()).or_default() += 1;
+        }
+        counts
+    });
+    Ok(json!({
+        "output": output.display().to_string(),
+        "layout": layout_name,
+        "page_mm": {"width":page_w_mm,"height":page_h_mm},
+        "elements_converted": elements.len(),
+        "element_types": counts,
+        "warnings": warnings,
+        "status": if warnings.is_empty() {"converted_with_no_reported_losses"} else {"converted_with_review_items"}
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn web_mercator_camera_converts_to_lon_lat() {
+        let (lon, lat) = mercator_to_lonlat(-9_236_501.06078562, 4_864_553.063338841);
+        assert!((lon - -82.94).abs() < 0.1);
+        assert!((lat - 40.0).abs() < 0.2);
+    }
+    #[test]
+    fn arcgis_alpha_is_scaled_to_rgba() {
+        let color = cim_color(&json!({"values":[178,178,178,100]}));
+        assert_eq!(color, [178,178,178,255]);
+    }
+}
