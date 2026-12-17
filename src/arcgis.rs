@@ -215,7 +215,7 @@ pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
                 "meters" | "metres" | "m" => "Meters",
                 _ => "Auto",
             };
-            let (_, color) = stroke(obj(item, "lineSymbol"));
+            let (color, _) = stroke(obj(item, "lineSymbol"));
             let text_size = number(obj(obj(obj(item,"labelSymbol"),"symbol"),"height")).unwrap_or(10.0);
             let id = next_id; next_id += 1;
             elements.push(element(id, name, visible, bbox, json!({"ScaleBar":{
