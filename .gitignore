@@ -1,0 +1,7 @@
+/target
+/dist
+*.rgislayout
+*.pagx
+*.aprx
+*.mxd
+__pycache__/
