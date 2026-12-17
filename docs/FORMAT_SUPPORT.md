@@ -19,6 +19,7 @@ The current first pass converts:
 - Page dimensions and orientation into millimetres.
 - Map frames, map names, camera scale and camera centre (Web Mercator and geographic coordinates).
 - Simple axis-aligned four-corner polygon graphics into native rectangles. Rotated/non-rectangular polygons and polygons with holes are omitted with an explicit warning rather than silently distorted into bounding boxes.
+- Embedded PNG/JPEG picture graphics into native editable RustGIS picture elements, when their picture data is carried in the CIM `pictureURL`. External file paths, unresolved binary references, other image formats and non-rectangular picture geometry are reported and omitted.
 - Point and paragraph text into editable text elements, including font family, size, colour, weight, alignment and wrapping.
 - Legends and scale lines into native RustGIS legend and scale-bar elements.
 
