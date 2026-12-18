@@ -392,7 +392,7 @@ mod tests {
                         "type": "CIMMapFrame", "name": "Map Frame", "visible": true,
                         "uRI": "CIMPATH=map1/map1.xml",
                         "frame": {"rings": [[[0,0],[11,0],[11,8.5],[0,8.5],[0,0]]]},
-                        "view": {"camera": {"x": -117.5, "y": 43.6, "scale": 100000.0}}
+                        "view": {"camera": {"x": -9236501.06078562, "y": 4864553.063338841, "scale": 200327.78071219524}}
                     },
                     {
                         "type": "CIMGraphicElement", "name": "Border", "visible": true,
@@ -414,6 +414,19 @@ mod tests {
                                 "type": "CIMTextSymbol", "height": 18.0, "fontFamilyName": "Arial",
                                 "fontStyleName": "Bold", "horizontalAlignment": "Left",
                                 "symbol": {"symbolLayers": [{"type": "CIMSolidFill", "color": {"values": [0,0,0,100]}}]}
+                            }}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "Service Layer Credits", "visible": true,
+                        "graphic": {
+                            "type": "CIMParagraphTextGraphic",
+                            "text": "<dyn type=\"layout\" name=\"Letter Landscape Border\" property=\"serviceLayerCredits\"/>",
+                            "shape": {"rings": [[[6.95,0.05],[10.925,0.05],[10.925,0.69],[6.95,0.69],[6.95,0.05]]]},
+                            "symbol": {"symbol": {
+                                "type": "CIMTextSymbol", "height": 8.0, "fontFamilyName": "AvenirNext LT Pro Regular",
+                                "fontStyleName": "Regular", "horizontalAlignment": "Right",
+                                "symbol": {"symbolLayers": [{"type": "CIMSolidFill", "color": {"values": [255,255,255,100]}}]}
                             }}
                         }
                     },
@@ -440,21 +453,29 @@ mod tests {
             },
             "mapDefinitions": [{
                 "name": "Fixture Map", "uRI": "CIMPATH=map1/map1.xml",
-                "spatialReference": {"wkid": 4326}
+                "spatialReference": {"wkid": 102100, "latestWkid": 3857}
             }]
         });
         fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
         let result = convert_pagx(&source, &output).unwrap();
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["name"], "Fixture");
-        assert_eq!(native["elements"].as_array().unwrap().len(), 6);
+        assert_eq!(native["elements"].as_array().unwrap().len(), 7);
         let kinds: Vec<String> = native["elements"].as_array().unwrap().iter()
             .flat_map(|e| e["kind"].as_object().unwrap().keys().cloned())
             .collect();
         for expected in ["MapFrame", "Rectangle", "Text", "Picture", "Legend", "ScaleBar"] {
             assert!(kinds.iter().any(|kind| kind == expected), "missing {expected}: {kinds:?}");
         }
-        assert_eq!(result["status"], "converted_with_no_reported_losses");
+        assert_eq!(result["status"], "converted_with_review_items");
+        assert!(result["warnings"].as_array().unwrap().iter().any(|w|
+            w.as_str().unwrap_or("").contains("dynamic text expression")
+        ));
+        let map_frame = native["elements"].as_array().unwrap().iter()
+            .find(|e| e["kind"].get("MapFrame").is_some()).unwrap();
+        let center = &map_frame["kind"]["MapFrame"]["center"];
+        assert!((center["x"].as_f64().unwrap() - -82.94).abs() < 0.1);
+        assert!((center["y"].as_f64().unwrap() - 40.0).abs() < 0.2);
         let _ = fs::remove_file(source);
         let _ = fs::remove_file(output);
     }
