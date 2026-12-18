@@ -610,8 +610,8 @@ mod tests {
                         "graphic": {"type": "CIMUnknownGraphic"}
                     },
                     {
-                        "type": "CIMMapFrame", "name": "Nonrectangular Frame", "visible": true,
-                        "frame": {"rings": [[[0,0],[2,1],[3,3],[0,0]]]}
+                        "type": "CIMMapFrame", "name": "Missing Frame Geometry", "visible": true,
+                        "frame": {"rings": []}
                     }
                 ]
             }
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(report["status"], "converted_with_review_items");
         assert!(warnings.iter().any(|w| w.contains("External Logo") && w.contains("embedded PNG/JPEG")));
         assert!(warnings.iter().any(|w| w.contains("Unsupported Graphic") && w.contains("CIMUnknownGraphic")));
-        assert!(warnings.iter().any(|w| w.contains("Nonrectangular Frame") && w.contains("omitted")));
+        assert!(warnings.iter().any(|w| w.contains("Missing Frame Geometry") && w.contains("omitted")));
 
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["elements"].as_array().unwrap().len(), 1);
