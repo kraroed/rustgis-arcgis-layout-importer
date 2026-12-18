@@ -58,7 +58,7 @@
     }
   ],
   "tab": {
-    "label": "Publish",
+    "label": "ArcGIS Import",
     "groups": [
       {
         "label": "Layout Import",
