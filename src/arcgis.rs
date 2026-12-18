@@ -1,9 +1,11 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, io::Read, path::Path};
 
 const MM_PER_INCH: f64 = 25.4;
+// Bound direct PAGX JSON inspection and embedded image decoding.
+const PROJECT_INSPECTION_LIMIT: usize = 64 * 1024 * 1024;
 
 fn obj<'a>(v: &'a Value, key: &str) -> &'a Value {
     v.get(key).unwrap_or(&Value::Null)
@@ -172,7 +174,21 @@ fn text_bbox(graphic: &Value, page_width: f64, page_height: f64, factor: f64, si
 }
 
 pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
-    let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    // PAGX is JSON and may contain embedded base64 images. Bound the source read
+    // before allocating/decoding it so a malformed or unexpectedly large file
+    // cannot consume unbounded memory in the plugin helper.
+    let file = fs::File::open(source).with_context(|| format!("opening {}", source.display()))?;
+    let size = file.metadata().with_context(|| format!("reading metadata for {}", source.display()))?.len();
+    if size > PROJECT_INSPECTION_LIMIT as u64 {
+        bail!("PAGX file exceeds the 64 MiB inspection limit; no output was written");
+    }
+    let mut bytes = Vec::new();
+    file.take(PROJECT_INSPECTION_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", source.display()))?;
+    if bytes.len() > PROJECT_INSPECTION_LIMIT {
+        bail!("PAGX file exceeds the 64 MiB inspection limit; no output was written");
+    }
     let document: Value = serde_json::from_slice(&bytes)
         .with_context(|| "the .pagx file is not a readable ArcGIS Pro CIM JSON document")?;
     if string(obj(&document, "type")) != Some("CIMLayoutDocument") {
@@ -481,6 +497,21 @@ mod tests {
     }
 
     #[test]
+    fn oversized_pagx_is_rejected_before_output_is_written() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-oversized-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-oversized-{}.rgislayout", std::process::id()));
+        let file = fs::File::create(&source).unwrap();
+        file.set_len(PROJECT_INSPECTION_LIMIT as u64 + 1).unwrap();
+
+        let error = convert_pagx(&source, &output).unwrap_err();
+        assert!(error.to_string().contains("64 MiB inspection limit"));
+        assert!(!output.exists(), "oversized source must not produce a partial output");
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
     fn web_mercator_camera_converts_to_lon_lat() {
         let (lon, lat) = mercator_to_lonlat(-9_236_501.06078562, 4_864_553.063338841);
         assert!((lon - -82.94).abs() < 0.1);
@@ -506,4 +537,101 @@ mod tests {
         let color = cim_color(&json!({"values":[178,178,178,100]}));
         assert_eq!(color, [178,178,178,255]);
     }
+
+    #[test]
+    fn malformed_pagx_json_is_rejected_without_output() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-malformed-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-malformed-{}.rgislayout", std::process::id()));
+        fs::write(&source, b"{not valid json").unwrap();
+
+        assert!(convert_pagx(&source, &output).is_err());
+        assert!(!output.exists());
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn unsupported_page_units_are_rejected_without_output() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-units-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-units-{}.rgislayout", std::process::id()));
+        let document = json!({
+            "type": "CIMLayoutDocument",
+            "layoutDefinition": {
+                "name": "Unsupported Units",
+                "page": {"width": 11.0, "height": 8.5, "units": {"uwkid": 123456}},
+                "elements": [{
+                    "type": "CIMGraphicElement", "name": "Rectangle",
+                    "graphic": {"type": "CIMPolygonGraphic",
+                        "polygon": {"rings": [[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}
+                }]
+            }
+        });
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let error = convert_pagx(&source, &output).unwrap_err();
+        assert!(error.to_string().contains("page units WKID 123456"));
+        assert!(!output.exists());
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn unsupported_and_external_elements_produce_specific_review_warnings() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-warnings-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-warnings-{}.rgislayout", std::process::id()));
+        let document = json!({
+            "type": "CIMLayoutDocument",
+            "layoutDefinition": {
+                "name": "Warning Fixture",
+                "page": {"width": 11.0, "height": 8.5, "units": {"uwkid": 109008}},
+                "elements": [
+                    {
+                        "type": "CIMGraphicElement", "name": "Supported Rectangle", "visible": true,
+                        "graphic": {
+                            "type": "CIMPolygonGraphic",
+                            "polygon": {"rings": [[[0,0],[2,0],[2,1],[0,1],[0,0]]]},
+                            "symbol": {"symbol":{"symbolLayers":[
+                                {"type":"CIMSolidFill","color":{"values":[20,40,60,100]}}
+                            ]}}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "External Logo", "visible": true,
+                        "graphic": {
+                            "type": "CIMPictureGraphic",
+                            "sourceURL": "https://example.invalid/logo.png",
+                            "shape": {"rings": [[[1,1],[1,2],[2,2],[2,1],[1,1]]]}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "Unsupported Graphic", "visible": true,
+                        "graphic": {"type": "CIMUnknownGraphic"}
+                    },
+                    {
+                        "type": "CIMMapFrame", "name": "Missing Frame Geometry", "visible": true,
+                        "frame": {"rings": []}
+                    }
+                ]
+            }
+        });
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let report = convert_pagx(&source, &output).unwrap();
+        let warnings: Vec<&str> = report["warnings"].as_array().unwrap()
+            .iter().filter_map(Value::as_str).collect();
+        assert_eq!(report["elements_converted"], 1);
+        assert_eq!(report["status"], "converted_with_review_items");
+        assert!(warnings.iter().any(|w| w.contains("External Logo") && w.contains("embedded PNG/JPEG")));
+        assert!(warnings.iter().any(|w| w.contains("Unsupported Graphic") && w.contains("CIMUnknownGraphic")));
+        assert!(warnings.iter().any(|w| w.contains("Missing Frame Geometry") && w.contains("omitted")));
+
+        let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(native["elements"].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
 }
