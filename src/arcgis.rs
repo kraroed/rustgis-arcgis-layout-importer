@@ -4,6 +4,8 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
 const MM_PER_INCH: f64 = 25.4;
+// Bound direct PAGX JSON inspection and embedded image decoding.
+const PROJECT_INSPECTION_LIMIT: usize = 64 * 1024 * 1024;
 
 fn obj<'a>(v: &'a Value, key: &str) -> &'a Value {
     v.get(key).unwrap_or(&Value::Null)
