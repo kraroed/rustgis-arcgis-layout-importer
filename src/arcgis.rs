@@ -537,4 +537,101 @@ mod tests {
         let color = cim_color(&json!({"values":[178,178,178,100]}));
         assert_eq!(color, [178,178,178,255]);
     }
+
+    #[test]
+    fn malformed_pagx_json_is_rejected_without_output() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-malformed-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-malformed-{}.rgislayout", std::process::id()));
+        fs::write(&source, b"{not valid json").unwrap();
+
+        assert!(convert_pagx(&source, &output).is_err());
+        assert!(!output.exists());
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn unsupported_page_units_are_rejected_without_output() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-units-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-units-{}.rgislayout", std::process::id()));
+        let document = json!({
+            "type": "CIMLayoutDocument",
+            "layoutDefinition": {
+                "name": "Unsupported Units",
+                "page": {"width": 11.0, "height": 8.5, "units": {"uwkid": 123456}},
+                "elements": [{
+                    "type": "CIMGraphicElement", "name": "Rectangle",
+                    "graphic": {"type": "CIMPolygonGraphic",
+                        "polygon": {"rings": [[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}
+                }]
+            }
+        });
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let error = convert_pagx(&source, &output).unwrap_err();
+        assert!(error.to_string().contains("page units WKID 123456"));
+        assert!(!output.exists());
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn unsupported_and_external_elements_produce_specific_review_warnings() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-warnings-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-warnings-{}.rgislayout", std::process::id()));
+        let document = json!({
+            "type": "CIMLayoutDocument",
+            "layoutDefinition": {
+                "name": "Warning Fixture",
+                "page": {"width": 11.0, "height": 8.5, "units": {"uwkid": 109008}},
+                "elements": [
+                    {
+                        "type": "CIMGraphicElement", "name": "Supported Rectangle", "visible": true,
+                        "graphic": {
+                            "type": "CIMPolygonGraphic",
+                            "polygon": {"rings": [[[0,0],[2,0],[2,1],[0,1],[0,0]]]},
+                            "symbol": {"symbol":{"symbolLayers":[
+                                {"type":"CIMSolidFill","color":{"values":[20,40,60,100]}}
+                            ]}}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "External Logo", "visible": true,
+                        "graphic": {
+                            "type": "CIMPictureGraphic",
+                            "sourceURL": "https://example.invalid/logo.png",
+                            "shape": {"rings": [[[1,1],[1,2],[2,2],[2,1],[1,1]]]}
+                        }
+                    },
+                    {
+                        "type": "CIMGraphicElement", "name": "Unsupported Graphic", "visible": true,
+                        "graphic": {"type": "CIMUnknownGraphic"}
+                    },
+                    {
+                        "type": "CIMMapFrame", "name": "Nonrectangular Frame", "visible": true,
+                        "frame": {"rings": [[[0,0],[2,1],[3,3],[0,0]]]}
+                    }
+                ]
+            }
+        });
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let report = convert_pagx(&source, &output).unwrap();
+        let warnings: Vec<&str> = report["warnings"].as_array().unwrap()
+            .iter().filter_map(Value::as_str).collect();
+        assert_eq!(report["elements_converted"], 1);
+        assert_eq!(report["status"], "converted_with_review_items");
+        assert!(warnings.iter().any(|w| w.contains("External Logo") && w.contains("embedded PNG/JPEG")));
+        assert!(warnings.iter().any(|w| w.contains("Unsupported Graphic") && w.contains("CIMUnknownGraphic")));
+        assert!(warnings.iter().any(|w| w.contains("Nonrectangular Frame") && w.contains("omitted")));
+
+        let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(native["elements"].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
 }
