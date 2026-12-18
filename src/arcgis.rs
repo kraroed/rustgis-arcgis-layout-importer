@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, io::Read, path::Path};
 
 const MM_PER_INCH: f64 = 25.4;
 
@@ -172,7 +172,21 @@ fn text_bbox(graphic: &Value, page_width: f64, page_height: f64, factor: f64, si
 }
 
 pub fn convert_pagx(source: &Path, output: &Path) -> Result<Value> {
-    let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
+    // PAGX is JSON and may contain embedded base64 images. Bound the source read
+    // before allocating/decoding it so a malformed or unexpectedly large file
+    // cannot consume unbounded memory in the plugin helper.
+    let file = fs::File::open(source).with_context(|| format!("opening {}", source.display()))?;
+    let size = file.metadata().with_context(|| format!("reading metadata for {}", source.display()))?.len();
+    if size > PROJECT_INSPECTION_LIMIT as u64 {
+        bail!("PAGX file exceeds the 64 MiB inspection limit; no output was written");
+    }
+    let mut bytes = Vec::new();
+    file.take(PROJECT_INSPECTION_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", source.display()))?;
+    if bytes.len() > PROJECT_INSPECTION_LIMIT {
+        bail!("PAGX file exceeds the 64 MiB inspection limit; no output was written");
+    }
     let document: Value = serde_json::from_slice(&bytes)
         .with_context(|| "the .pagx file is not a readable ArcGIS Pro CIM JSON document")?;
     if string(obj(&document, "type")) != Some("CIMLayoutDocument") {
@@ -476,6 +490,21 @@ mod tests {
         let center = &map_frame["kind"]["MapFrame"]["center"];
         assert!((center["x"].as_f64().unwrap() - -82.94).abs() < 0.1);
         assert!((center["y"].as_f64().unwrap() - 40.0).abs() < 0.2);
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn oversized_pagx_is_rejected_before_output_is_written() {
+        let source = std::env::temp_dir().join(format!("rustgis-layout-oversized-{}.pagx", std::process::id()));
+        let output = std::env::temp_dir().join(format!("rustgis-layout-oversized-{}.rgislayout", std::process::id()));
+        let file = fs::File::create(&source).unwrap();
+        file.set_len(PROJECT_INSPECTION_LIMIT as u64 + 1).unwrap();
+
+        let error = convert_pagx(&source, &output).unwrap_err();
+        assert!(error.to_string().contains("64 MiB inspection limit"));
+        assert!(!output.exists(), "oversized source must not produce a partial output");
+
         let _ = fs::remove_file(source);
         let _ = fs::remove_file(output);
     }
